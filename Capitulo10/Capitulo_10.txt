@@ -122,10 +122,109 @@
 					+ SELECT username, gecos FROM users;
 					+ UPDATE users SET gecos = lower( gecos ); // permiso denegado
 						-el usuario luca no puede realizar nada más que lo que se le ha otorgado al rol
+			- Es posible cambiar los privilegios del usuario luca ya sea asignándole el rol que el nuevo otorga o agregando otro grupo con más privilegios
+				- grupo forum_stats no puedan leer nada más que las columnas nombre de usuario y gecos, 
+				- le otorgamos a luca una concesión especial incluso si pertenece a dicho grupo
+					+ GRANT SELECT ON users TO luca;
+					+ psql -h miguel -U luca forumdb
+					+ SELECT * FROM users;
+			- Para poder configurar sus usuarios y grupos, debe comprender la cadena de privilegios.
 		-- Comprender cómo se resuelven los privilegios
+			- Cuando un rol realiza una declaración SQL, PostgreSQL verifica si dicho rol puede realizar la tarea en el objeto
+			- EJEMPLO: el usuario luca realiza SELECT en la tabla de usuarios, PostgreSQL verifica si se le ha otorgado el rol para hacerlo
+			- EJEMPLO: otro grupo, denominado forum_emails,  que puede leer los correos electrónicos en la tabla de usuarios y asignar dicho grupo a forum_stats.
+			- Esperaríamos que forum_stats, siendo miembro de forum_emails, pueda leer la columna de correo electrónico, pero dado que el grupo forum_emails se ha creado con la propiedad NOINHERIT , no puede
+				+ REVOKE SELECT ON users FROM luca;
+				+ CREATE ROLE forum_emails WITH NOLOGIN NOINHERIT;
+				+ GRANT SELECT (email) ON users TO forum_emails;
+				+ GRANT forum_emails TO forum_stats;
+					- Ahora luca es miembro de forum_stats y forum_emails, pero dado que este último "no exporta" sus permisos a sus miembros, luca no puede obtener los permisos para leer la columna de correo
+						+ psql -U luca forumdb
+						+ SELECT username, gecos, email FROM users;
+					- Ser miembro de un rol significa que el rol siempre puede convertirse explícitamente en el grupo:
+						+ SELECT current_role;
+						+ SET ROLE TO forum_emails;
+						+ SELECT email FROM users;
+						+ SELECT gecos FROM users;
+					- cambiemos la propiedad INHERIT del rol forum_emails para que tenga dicha propiedad
+						+ ALTER ROLE forum_emails WITH INHERIT;
+					- el rol de luca puede usar ambos privilegios de los grupos forum_stats y forum_emails
+						+ psql -U luca forumdb
+						+ SELECT gecos, username, email FROM users;
 		-- Descripción general de la herencia de funciones
+			- Cuando un rol es miembro de uno o más roles, la resolución de privilegios es así
+				- Si el rol tiene el privilegio solicitado, no se verifica nada más y se permite la operación
+				- Si el rol no tiene el privilegio, se busca este último en todos los padres, es decir, en todos los grupos de los que el rol es miembro directo. Si el privilegio se encuentra en uno de los grupos principales, se permite la operación.
+				- Si ni el rol ni los grupos padres tienen el privilegio solicitado, se busca este último en los abuelos del rol. Si se encuentra en alguno de los abuelos, y existe la propiedad INHERIT establecida en dicho abuelo, se permite la operación, de lo contrario se rechaza.
+				- Si no se ha encontrado el privilegio, la búsqueda continúa dentro del padre de los abuelos que tienen establecida la propiedad INHERIT
+			- un determinado privilegio se hereda automáticamente si un rol es miembro directo de un grupo, o se hereda dinámicamente si el rol es miembro de un grupo que tiene establecida la propiedad INHERIT
+			- explotar el privilegio a través de una instrucción SET ROLE
 ---- Listas de control de acceso
+		- PostgreSQL almacena los permisos asignados a funciones y objetos como listas de control de acceso (ACL)
+		- Una ACL es una representación de un grupo de permisos con la siguiente estructura
+			- grantee=flags/grantor
+				- grantee: es el nombre del rol al que se aplican los permisos
+				- flags: es la cadena que representa los permisos.
+				- grantor: usuario que otorgó los permisos
+		- Los indicadores que se pueden utilizar en una ACL son los que se indican en la siguiente tabla
+			- Flag 		Description				 	Statements 				Applies to
+				a		append, insert new data 	INSERT 					tables, columns
+				r 		read, get data 				SELECT 					tables, columns, and sequences
+				w 		write, update data 			UPDATE 					tables
+				d		delete data 				DELETE 					tables
+				D		delete all data 			TRUNCATE 				tables
+				C 		create a new object 		CREATE 					databases, schemas, and tablespaces
+				c 		connect to a database 								database
+				t 		trigger, react to data changes CREATE TRIGGER 			tables
+				T 		crate temporary objects 	CREATE TEMP 			tables
+				x 		cross reference between data	 FOREIGN KEY 			tables
+				X 		execute runnable code 		CALL, SELECT 			functions, routines, and procedures
+				U 		use of various objects 								sequences, schemas, foreign objects, types, and languages
+		- luca=arw/enrico
+			- "enrico concedió a luca para realizar INSERTAR, ACTUALIZAR y SELECCIONAR en la tabla
+			- ACL de una tabla en la base de datos:
+				- \dp categories
+					- Las ACL se informan claramente en la columna de privilegios de acceso del comando
+						- enrico tiene las funciones agregar (a), leer (r), escribir (w), eliminar (d), truncar Permisos (D), disparador (t) y referencia cruzada (x).
+				- EJEMPLO: el rol de luca quiere eliminar una fila de la tabla y, por lo tanto, emite una instrucción DELETE . ¿Se permite o se rechaza esa declaración?
+					- Al leer la ACL relacionada con el rol de luca (luca=arw/enrico), está claro que el rol no puede eliminar nada de la tabla
+					- "catch-all" que permite que cada rol realice una operación DELETE (=d/enrico),
+					
+					+ GRANT SELECT, UPDATE, INSERT ON categories TO luca;
+					+ GRANT DELETE ON categories TO PUBLIC;
 	--- Default ACLs
+			- ¿Qué sucede si se crea un objeto y no se le aplica GRANT o REVOKE ?
+				- no almacena ningun ACL
+				- EJEMPLO: Crear una tabla
+					+ CREATE TABLE foo();
+				- Inpeccionamos privilegios
+					+ \dp foo
+						- aplica un conjunto de privilegios predeterminados al objeto y verifica su lista predeterminada
+						- si el rol es el propietario del objeto, tiene todos los privilegios disponibles
+						- Si el rol no es el propietario, se inspeccionan los permisos PÚBLICOS
+						- permisos asignados al rol PÚBLICO especial para ese tipo de objeto.
+				- Los privilegios PÚBLICOS asociados son pocos, por razones de seguridad y son los siguientes:
+					+ Ejecutar permiso (X) en rutinas
+					+ Conectar y crear objetos temporales en bases de datos (cT)
+					+ Uso de idiomas, tipos y dominio (U)
+				- conjunto de privilegios PÚBLICOS no permite que un rol haga nada realmente peligroso
+				- la única forma de autorizar un rol para realizar acciones
+					+ GRANT and REVOKE
+				- Cuandi se ejecuta GRANT en un objeto, PostgreSQL también introduce la ACL predeterminada para el propietario de ese objeto
+					- Sigue ejemplo: foo, el propietario tendrá una ACL como luca=arwdDxt/luca (asumiendo que el rol de luca es el propietario), así que supongamos que otorgamos permisos para manipular datos a enrico:
+						+ \dp foo
+						+ GRANT SELECT, INSERT, UPDATE, DELETE ON foo TO enrico;
+						+ \dp foo
+							- después de GRANT, la ACL está formada por dos entradas, la que acabamos de otorgar y la que se aplicó implícitamente al propietario.
+							- las ACL almacenan lo que un rol puede hacer, no lo que no puede hacer.
+								+ REVOKE TRUNCATE ON foo FROM enrico;
+								+ \dp foo
+				- la revocación de permisos de PUBLIC no afecta las ACL ya existentes
+				- Si eliminamos el permiso de inserción de cada usuario, enrico aún conservará su propio permiso porque las ACL se almacenan de forma aditiva
+					+ REVOKE INSERT ON foo FROM PUBLIC;
+					+ \dp foo
+			- las ACL siempre están vacías para un objeto recién creado	
+			- Las ACL se almacenan como privilegios otorgados. Lo que no está establecido explícitamente en una ACL se rechaza implícitamente ya que ha sido revocad
 		-- Conocer las ACL predeterminadas
 ---- Otorgamiento y revocación de permisos
 	--- Permisos relacionados con las tablas
