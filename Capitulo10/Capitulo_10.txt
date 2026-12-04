@@ -226,11 +226,94 @@
 			- las ACL siempre están vacías para un objeto recién creado	
 			- Las ACL se almacenan como privilegios otorgados. Lo que no está establecido explícitamente en una ACL se rechaza implícitamente ya que ha sido revocad
 		-- Conocer las ACL predeterminadas
+			- Es posible inspeccionar la ACL predeterminada proporcionada
+			- Existe una función, y acepta dos argumentos
+				- Tipo de objeto (por ejemplo, una relación/tabla, una función)
+				- Valor OID del rol que se supone que crea el objeto
+				- Como resultado la funcion devolvera las ACL vigentes
+				- ver los permisos proporcionados cuando su rol crea una nueva tabla (escriba 'r'),
+					+ SELECT acldefault( 'r', r.oid ) FROM pg_roles r WHERE r.rolname = CURRENT_ROLE;
+				- ¿qué pasa con la creación de una función (tipo 'f')?
+					+ SELECT acldefault( 'f', r.oid ) FROM pg_roles r WHERE r.rolname = CURRENT_ROLE;
+						- se producen dos ACL
+							- 1ra: otorga a todos los usuarios el permiso de ejecución
+							- 2da: indica el propietario es el rol de luca con permisos de ejecución también
+				- Se puede consultar medianteel OID
+				- tipo de objeto:
+					- r: tablas
+					- c: columnas
+					- l: idiomas
+					- f: rutinas y procedimientos
 ---- Otorgamiento y revocación de permisos
+		- Mediante GRANTse proporcionan a un rol puede una coleccion de pemisos Y SU SINTAXIS:
+			+ GRANT <permission, permission, ...> ON <database-object> TO <role>;
+			- CON WITH GRANT OPTION el rol de destino pueda otorgar los mismos permisos que ha recibido a otro rol.
+		- Mediante REVOKE se eliminan dicha coleccion
+			+ REVOKE <permission, permission, ..> ON <database-object> FROM <role>;
+		- y si guardan internamente como ACL
+		- hay un rol llamado PUBLIC,marcador para indicar "todos los roles disponibles".
+		- ¿qué significa "todos los roles disponibles"?
+			- todos los roles existentes y futuro.
+		- Evitar ue aaccedan a sus objets: eliminar todos los pemisos de este rol especil, despues asgnarles de forma conciente y selectva lo permisos establecidos
+		- palabra clave especial ALL sustituye a todos los permisos relacionados con el objeto de la base de datos
 	--- Permisos relacionados con las tablas
+		- Principales permisos con una tabla de una BBDD
+			- SELECT, INSERT, UPDATE, DELETE, and TRUNCATE
+			- TRIGGER y REFERENCES para crear activadores y claves externas dentro de la tabla.
+			- ALL incluye todos los permisos anteriores
+		- EJEMPLO: proporcionar al rol forum_stats los permisos para leer, actualizar e insertar datos en la tabla de categorías , sin otorgar permisos para ejecutar las otras acciones
+			+ REVOKE ALL ON categories FROM forum_stats; -- QITAMOS PERMISOS PRESENTES
+			+ GRANT SELECT, INSERT, UPDATE ON categories TO forum_stats; -- SE ASIGNA PERMISOS 
+			+ \dp categories -- INSPECCIONA PERMISOS DE TABLA
 	--- Permisos basados en columnas
-	--- Permisos relacionados con secuencias}
+		- Derivado de las condiciones de las declaraciones de permisos(SELECT, UPDATE), con lo anteior es posilbe otorar  revocar permisos por columna
+		- Los permisos de columna solo se pueden aplicar a los permisos SELECCIONAR, ACTUALIZAR, INSERTAR y REFERENCIAS
+		- EJEMPLO: el usuario forum_stats puede interactuar con los usuarios de la tabla solo en las columnas gecos y nombre de usuario , capaz de leer ambos pero actualizar solo el primero
+			+ REVOKE ALL ON users FROM forum_stats; -- QUITAMOS PEMISOS COMO BUENA PRACTICA
+			+ GRANT SELECT (username, gecos), UPDATE (gecos) ON users TO forum_stats; -- SE OTROGAN LOS PERMISOS POR COLUMNA
+				- el rol forum_stats ya no puede emitir SELECCIONAR o ACTUALIZAR
+			+ SELECT * FROM users;
+			+ SELECT gecos, username FROM users;
+			+ UPDATE users SET username = upper( username );
+			+ UPDATE users SET gecos = lower( gecos );
+			+ \dp users -- INSEPECCIONAR TABLA Y SUS PERMISOS 
+				- a columna Privilegios de columna es ahora lleno de filas relacionadas con el rol forum_stats .
+				- Cada fila en Privilegios de columna se refiere exactamente a una columna de la tabla y contiene  una ACL para cada función permitida
+		- La regla general es que cada declaración GRANT específica es cancelada por el contraparte, REVOCAR
+	--- Permisos relacionados con secuencias
+		- Una secuencia es un objeto similar a una tabla que produce un flujo seguro de transacción de nuevos valores
+		- HAY TRES PERMISOS PRINCIPALES RELACIONADOS CON secuencias
+			- 1. USAGE: permite consultar nuevos valores de la secuencia
+			- 2. SELECT: permite consultar el último valor o el actual de la secuencia (pero no obtener uno nuevo);
+			- 3. UPDATE: permite establecer y/o restablecer el valor de la secuencia
+		- privilegio de USO es el único reconocido por el estándar SQL
+		- SINTAXIS
+			+ GRANT <permission> ON SEQUENCE <sequence> TO <role>;
+			+ REVOKE <permission> ON SEQUENCE <sequence> FROM <role>;
+			- La palabra clave especial ALL encapsula todos los permisos aplicables a una secuencia.
+		- Ejemplo: consideremos la secuencia primarias de la tabla de categorías : categories_pk_seq.
+			+ REVOKE ALL ON SEQUENCE categories_pk_seq FROM luca; -- eliminar pivilegios para evitar ineracciones conla secuencia
+			- Si luca intenta obtener un nuevo valor de la secuencia, obtiene un permiso denegado
+				+ SELECT nextval( 'categories_pk_seq' );
+			- Otorgar a la secuencia el privilegio USAGE permite que el rol de luca vuelva a consultar la secuencia
+				+ GRANT USAGE ON SEQUENCE categories_pk_seq TO luca; 
+			- el rol puede aplicar con éxito la función setval
+				+ SELECT setval( 'categories_pk_seq', 10 );
+				+ SELECT nextval( 'categories_pk_seq' );
+		- Recuerde que el privilegio USO encapsula los privilegios SELECCIONAR y ACTUALIZAR
 	--- Permisos relacionados con esquemas
+		- Un esquema es un espacio de nombres para varios objetos, principalmente tablas y similares.}
+		- dos permisos que se pueden aplicar a un esquema
+			- CREATE: permitir la creación de objetos dentro del esquema
+			- USAGE: el rol "utilice" objetos en el esquema (suponiendo que tenga los permisos adecuados sobre el objeto).
+			- sinopsis general de GRANT y REVOKE incluye la cláusula ON SCHEMA explícita (para  distinguirlos de una tabla como destino):
+			 + GRANT <permission> ON SCHEMA <schema> TO <role>;
+			 + REVOKE <permission> ON SCHEMA <schema> FROM <role>;
+		- EJEMMPLO: creemos un esquema de configuración y veamos cómo habilitar el acceso
+			 + CREATE SCHEMA configuration;
+				- El esquema ha sido creado por un superusuario y, por lo tanto, el usuario luca no tiene ningún privilegio
+			- Cremos na tabla dentro delnuev esquema	
+				+ CREATE TABLE configuration.conf( param text, value text, UNIQUE (param) );
 	--- Permisos relacionados con los idiomas
 	--- Permisos relacionados con las rutinas
 	--- Permisos relacionados con las bases de datos
