@@ -314,14 +314,159 @@
 				- El esquema ha sido creado por un superusuario y, por lo tanto, el usuario luca no tiene ningún privilegio
 			- Cremos na tabla dentro delnuev esquema	
 				+ CREATE TABLE configuration.conf( param text, value text, UNIQUE (param) );
+				 - ERROR: permission denied for schema configuration
+			- Para lograr que el usuaro luca crre nuevos objetos se debe otorgar oermisos de Crear
+				+ GRANT CREATE ON SCHEMA configuration TO luca;
+				+ GRANT USAGE ON SCHEMA configuration TO luca;
+			- el rol de luca ahora puede crear un nuevo objeto dentro del esquema:
+				 + CREATE TABLE configuration.conf( param text, value text, UNIQUE (param) );
+				 + INSERT INTO configuration.conf VALUES( 'posts_per_page', '10' );
+			- Sin el permiso USAGE , el rol ya no puede acceder a ningún objeto dentro del esquema, incluso si es el propietario del objeto:
+				+ REVOKE USAGE ON SCHEMA configuration FROM luca;
+			- permitir que el rol pueda manejar datos dentro del esquema, pero no crear nuevos objetos
+				+ GRANT USAGE ON SCHEMA configuration TO luca;
+				+ REVOKE CREATE ON SCHEMA configuration FROM luca;
+			- Puede pensar en un esquema como un contenedor para otros objetos de la base de datos. Para acceder al contenedor, debe tener el permiso USAGE , y para crear nuevos objetos, debe tener el permiso CREATE
+		-- ALL objects in the schema
+			-Los esquemas son contenedores con nombre de los objetos de la base de datos, se pueden usar como 
+			- acceso directo para aplicar diferentes privilegios a cada objeto contenido en el esquema mediante la cláusula ALL <objects> IN SCHEMA .
+			- Para aplicar un conjunto de permisos iguales a todas las tablas contenidas en un esquema
+				+ REVOKE ALL ON ALL TABLES IN SCHEMA configuration FROM luca;
+				+ GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA configuration TO luca;
+					- Tables: ON ALL TABLES IN SCHEMA
+					- Sequences: ON ALL SEQUENCES IN SCHEMA
+					- Routines: ON ALL ROUTINES IN SCHEMA, ON ALL PROCEDURES IN SCHEMA, ON ALL FUNCTIONS IN SCHEMA
 	--- Permisos relacionados con los idiomas
+		- Hay un único permiso que se aplica a un idioma: USO
+		- Se utiliza para permitir que un rol use el idioma
+		- EJEMPLO: denegar cualquier función para ejecutar cualquier fragmento de código PL/Perl
+			+ REVOKE USAGE ON LANGUAGE plperl FROM PUBLIC; -- revocar el permiso del grupo PUBLIC
+		- usuario de confianza como luca no puede ejecutar un fragmento de PL/Perl
+			+ DO LANGUAGE plperl $$ elog( INFO, "Hello World" ); $$;
+		- Si desea permitir que el rol de luca ejecute código PL/Perl
+			+ GRANT USAGE ON LANGUAGE plperl TO luca;
 	--- Permisos relacionados con las rutinas
+		- palabra clave especial ROUTINES incluye FUNCTIONS y PROCEDURES.
+		- Existe un único permiso y es EXECUTE, poder ejecutar (ejecutar) el código
+		- EJEMPLO: Crear una rutina simplie, get_max, ue evuelv el maimo entre dos enteros:
+			+ CREATE FUNCTION get_max( a int, b int ) RETURNS int AS $$ BEGIN IF a > b THEN RETURN a; ELSE RETURN b; END IF; END $$ LANGUAGE plpgsql;
+		- EJEMPLO: evitaR que cualquier rol, EJECUTE LA RUTINA
+			+ REVOKE EXECUTE ON ROUTINE get_max FROM PUBLIC;
+			+ GRANT EXECUTE ON ROUTINE get_max TO luca;
+		- Con lo anterior cualquier rol que no sea luca recibira n error de persmiso denegado
+			+ -- executing as enrico
+			+ forumdb=> SELECT get_max( 10, 20 );
+			+ ERROR: permission denied for function get_max
+		- la palabra clave ROUTINE se vuelve útil cuando desea aplicar permisos a todas las funciones y procedimientos dentro de un esquema
+			+ GRANT EXECUTE ON ALL ROUTINES IN SCHEMA my_schema;
 	--- Permisos relacionados con las bases de datos
+		- Hay un montón de permisos relacionados con las bases de datos
+			- CONNECT: permite o rechaza las conexiones entrantes sin tener en cuenta el control de acceso basado en host
+			- TEMP: permite la creación de objetos temporales (, tablas) en la BBDD
+			- CREATE: permite la creación de nuevos objetos dentro de la BBDD
+		- sinopsis general
+			+ GRANT <permission> ON DATABASE <database> TO <role>;
+			+ REVOKE <permission> ON DATABASE <database> FROM <role>;
+		- EJEMPLO: si necesita bloquear a todos los usuarios de la base de datos porque tiene que realizar trabajos de mantenimiento
+			+ REVOKE CONNECT ON DATABASE forumdb FROM PUBLIC;
+				- Las nuevas conexiones entrantes serán rechazadas por un error de permiso denegado :
+					+ DETAIL: User does not have CONNECT privilege.
+		- EJEMPLO: el rol de luca sea el único capaz de conectarse a la base de datos y crear objetos pero no temporales
+			+ REVOKE ALL ON DATABASE forumdb FROM public;
+			+ GRANT CONNECT, CREATE ON DATABASE forumdb TO luca;
 	--- Otras sentencias GRANT y REVOKE
+		- Hay otros grupos GRANT y REVOKE para controlar los permisos en espacios de tablas, tipos y envoltorios de datos externos
 	--- Asignación del propietario del objeto
+		- es posible que desee cambiar la propiedad de un objeto a otro rol, que, a su vez, obtiene todos los permisos
+		 + ALTER <object> OWNER TO <role>;
+		- cambiar la propiedad de una tabla
+			+ ALTER ROUTINE get_max OWNER TO luca;
 	--- Inspección de ACL
+		- Para ver qué permisos se han otorgado a roles y objetos, puede usar el comando especial psql ya mencionado \dp
+		- consulta en el catálogo especial pg_class, que contiene un campo específico llamado relacl que es una matriz de ACL
+			+ \dp categories
+			+ SELECT relname, relacl FROM pg_class WHERE relname = 'categories';
+				- Las dos consultas anteriore dan rsultados similares, exceptundo el formo de salida
+		- Funcion aclexplode: btener información más descriptiva sobre lo que significa la ACL
+			+ WITH acl AS ( SELECT relname, (aclexplode(relacl)).grantor, (aclexplode(relacl)).grantee, (aclexplode(relacl)).privilege_type FROM pg_class ) SELECT g.rolname AS grantee, acl.privilege_type AS permission, gg.rolname AS grantor FROM acl JOIN pg_roles g ON g.oid = acl.grantee JOIN pg_roles gg ON gg.oid = acl.grantor WHERE acl.relname = 'categories'; 
+				- evuelve un conjunto de registros, cada uno con el OID del otorgante, del otorgante y una descripción textual del permiso otorgado
 ---- Seguridad a nivel de fila
+	- restringir el acceso solo a una lista de columnas específica dentro de los datos tabulares
+	- PostgreSQL proporciona otro mecanismo interesante para restringir el acceso a datos tabulares: seguridad a nivel de fila.
+	- ¿Cuándo es apropiado usar RLS?
+		- restringir el acceso de cada usuario a sus propias tuplas podría proporcionar una buena aislamiento que evita que los datos sean manipulados
+	- Una decisión política es un conjunto de reglas según a la que ciertas tuplas deben estar disponibles.
+	- La aplicación de RLS a una tabla suele ser un proceso de dos pasos:
+		- Debe definir una política (o más de una)
+		- habilitar la política en la tabla
+	- la propiedad especial BYPASSRLS no estarán sujetos a ningún RLS
+	- Una política define la disponibilidad de tuplas según un criterio lógico, es decir, una condición de filtrado 
+	- tupla puede estar disponible solo para lectura, solo para escritura o para ambas
+	- SINTAXIS
+		/* + CREATE POLICY <name>
+			ON <table>
+			FOR <statement>
+			TO <role>
+			USING <filtering condition>
+			WITH CHECK <writing condition> */
+		- name: nombre de la politica; esto se utiliza para encontrarlo dentro de la BDD
+		- table: a la que desea aplicar la política
+		- statement: SELECT, UPDATE, DELETE, INSERT
+		- filtering condition: condición utilizada para restringir el conjunto de resultados de las tuplas disponibles
+		- writing condition. es una cláusula de opción que proporciona una restricción sobre la escritura de tuplas
+	- Una política se puede eliminar con el comando DROP POLICY y se puede volver a escribir con un comando ALTER POLICY	
+	-  EJEMPLO: permitir que un usuario de la base de datos vea solo las tuplas en la tabla de publicaciones que le pertenecen
+	 - acer coincidir al propio usuario con una instrucción SELECT
+		+ CREATE POLICY show_only_my_posts ON posts FOR SELECT USING ( author = ( SELECT pk FROM users WHERE username = CURRENT_ROLE ) );		
+			- devolverá una tupla en el conjunto de resultados final solo si hay una coincidencia
+			- Solo si el autor se encuentra en la tabla de usuarios y es el usuario actual y conectado a ala BBDD
+		- Haber creado la política no significa que ésta esté activa; debe habilitar la política en la tabla a la que se refiere con un comando ALTER TABLE 
+			+ ALTER TABLE posts ENABLE ROW LEVEL SECURITY; -- habilitará todas las políticas creadas para dicha tabla
+	- Debe ser el propietario de la tabla para habilitar o deshabilitar la seguridad a nivel de fila
+	
+	- EJEMPLO: Ahora el rol se ha restringido a "ver" solo sus propias publicaciones, pero ¿qué pasa con la creación de nuevas publicaciones?
+		- eL USUARIO UEDE CREAR TUPLAS DENTRO DE LA TABLA, solo puede modificar las publicaciones que le pertenecen y dentro de un cierto período de tiempo
+			+ CREATE POLICY manage_only_my_posts ON posts FOR ALL USING ( author = ( SELECT pk FROM users WHERE username = CURRENT_ROLE ) ) WITH CHECK ( author = ( SELECT pk FROM users WHERE username = CURRENT_ROLE ) AND last_edited_on + '1 day'::interval >= CURRENT_TIMESTAMP );
+		- Dado que la seguridad a nivel de fila ya se activó para la tabla de publicaciones , la política recién creada se activará de inmediato
+		- el usuario solo verá sus propias publicacionesno podrá escribir (es decir, INSERTAR, ACTUALIZAR, ELIMINAR) ninguna tupla que no pertenecen a ellos
+		- observa el plan de consulta de un comando SELECT sin filtrado , verá que el filtro CURRENT_ROLE
+			+ EXPLAIN SELECT * FROM posts;
+	- PostgreSQL siempre se "obliga" a ejecutar la consulta y filtrar los resultados por usted, por lo que no puede esperar ninguna ganancia de rendimiento al usar RLS		
+	- EJEMPLO: si intenta modificar las tuplas de una manera que viole la condición CHECK
+		+ UPDATE posts SET last_edited_on = last_edited_on - '2 weeks'::interval;
+		+ new row violates row-level security policy for table "posts"
+	- new row violates row-level security policy for table "posts"
+		+ \dp posts
+	- puede deshabilitar o habilitar las políticas de retroceso en una tabla emitiendo un comando ALTER TABLE
+		+ ALTER TABLE posts DISABLE ROW LEVEL SECURITY; -- DESHABILITAR
+		+ ALTER TABLE posts ENABLE ROW LEVEL SECURITY; -- HABILITR
 ---- Cifrado de contraseña de rol
+	- Las contraseñas asociadas a los roles siempre se almacenan de forma cifrada, incluso si el rol se crea sin la propiedad CONTRASEÑA ENCRIPTADA
+	- De forma predeterminada, el valor de la opción se establece en md5, lo que significa que la contraseña se  calcula como hash MD5
+	-Para comporba la configuracion
+		+ sudo -u postgres grep password_encryption $PGDATA/postgresql.conf
+	- inspeccionar el catálogo del sistema pg_settings
+		+ SELECT name, setting, enumvals FROM pg_settings WHERE name = 'password_encryption';
+	- si decide migrar de md5 a scram-sha-256, debe emitir declaraciones ALTER ROLE apropiadas para insertar una nueva contraseña para cada rol que haya definido en la base de datos
 ---- conexiones SSL
+		-  Secure Socket Layer (SSL) permite que PostgreSQL acepte conexiones de red encriptadas
+		- todos los datos de cada paquete están encriptados y, por lo tanto, protegidos contra la suplantación de identidad de la red,
+		- habilitar la extensión SSL
+			- 1.- configurar el servidor
+			- 2.- Aceptar conexiones SSL entrantes
+			- 3.- instrumentar a los clientes para que se conecten en modo SSL
 	--- Configuración del clúster para SSL
+		  - Para permitir que SSL haga el cifrado, el servidor debe tener certificados privados y públicos
+		  - archivos de clave se llamen server.crt y server.key
+			- debe configurar los siguientes parámetros en el postgresql.conf
+				+ ssl = on  -- le dice a postgres que habilitar SSL
+				+ ssl_key_file = '/postgres/pgdata/ssl/server.key'  - dónde encontrar los archivos necesarios para
+				+ ssl_cert_file = '/postgres/pgdata/ssl/server.crt' - establecer una conexión encriptada.
+			- Una vez que haya habilitado SSL, debe ajustar el archivo pg_hba.conf
+				- Si no desea acepta conexiones sencillas, debe sustituir cada entrada de host con hostssl
+					+ hostssl all luca carmensita scram-sha-256
+					+ hostssl all test 192.168.222.1/32 scram-sha-256
 	--- Conexión al clúster a través de SSL
+		- pg_hba.conf tenga una línea host , esto significa que puede aceptar tanto SSL como conexiones simples.
+		- En psql, esto solo se puede lograr usando una cadena de conexión y especificando el parámetro sslmode=require para habilitarlo
+			+ psql "postgresql://luca@localhost:5432/forumdb?sslmode=require"
