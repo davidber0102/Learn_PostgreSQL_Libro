@@ -3,10 +3,101 @@
 ****************Sub Titulo: Build and manage high-performance database solutionsusing PostgreSQL 12 and 13******
 *********************************Autor: Luca Ferrari, Enrico Pirozzi********************************************
 ***************************************************************************************************************/
-----------------------------------Sección 1: Primeros pasos----------------------------------------------------
----------------------Capítulo 1: Introducción a PostgreSQL
---- Requerimientos técnicos
---- PostgreSQL de un vistazo
---- Explorando la terminología de PostgreSQL
---- Instalación de PostgreSQL 12 o superior
---- Referencias
+----------------------------------Sección 3: Administering the Cluster----------------------------------------------------
+---------------------Capítulo 11: Transactions, MVCC, WALs, and Checkpoints
+		- PostgreSQL tiene una maquinaria de transacciones muy rica y compatible con los estándares que permite a los usuarios definir exactamente las propiedades de las transacciones, incluidas las transacciones anidadas.
+		- PostgreSQL depende en gran medida de las transacciones para mantener la coherencia de los datos entre conexiones simultáneas y actividades paralelas
+		- Write-Ahead Logs (WALs) o en español registros de escritura anticipada
+		- PostgreSQL hace todo lo posible para mantener los datos seguros y confiables
+		- Ademas implemente Multi-Version Concurrency Control (MVCC) o en español control de concurrencia de múltiples versiones
+---- Requerimientos técnicos
+	- necesita saber lo siguiente:
+		- Cómo emitir declaraciones SQL a través de psql
+		- Cómo conectarse al clúster y a una base de datos
+		- Cómo comprobar y modificar la configuración del clúster
+---- Introducción de transacciones
+		- Una transacción es una unidad atómica de trabajo que tiene éxito o falla
+		- Ademas son una característica clave de cualquier sistema de base de datos y permiten que una base de datos implemente las propiedades ACID: atomicidad, consistencia, aislamiento y durabilidad
+		- Lo anterior significa que la base de datos debe ser capaz de: 
+			- atomicidad: manejar unidades de trabajo en su totalidad
+			- atomicidad:  almacenar datos de manera permanente
+			- consistencia: sin cambios entremezclados en los datos
+			- aislamiento: las acciones concurrentes se ejecutan como si estuvieran solas
+		- Una transacción esta reflejada en cada acción que realiza contra la base de datos
+			- transacciones implícitas: transacciones que la base de datos inicia por usted sin que usted necesite preguntar
+			- transacciones explícitas: quellas que usted le solicita a la base de datos que inicie
+		- cualquier transacción se le asigna un número único, llamado identificador de transacción(xid)
+		- Este id se asigna automaticamente a las creadas recientemente, con la ialidad de no ener dos transacciones con el mismo xid en la BBDD
+		- PostgreSQL almacena el xid que genera y/o modifica una cierta tupla dentro de la tupla en sí
+		- cada tupla en cada tabla es etiquetado automáticamente con el valor xid de la transacción que creó la tupla
+		- Funcion esecial txid_current(): inspeccionar cuál es la transacción actual
+			- EJEMPLOS: AQUI CADA SELECT SE EJECUTA CON UNA TRANSACION DIFERENTE
+				+ SELECT current_time, txid_current(); -- como la hora actual
+					-    	 current_time  | txid_current
+						--------------------+--------------
+						 17:32:19.281191-06 |         1540
+				+ SELECT current_time, txid_current();
+					-       current_time    | txid_current
+						--------------------+--------------
+						 17:33:22.622305-06 |         1541
+			- Nos damos cuenta con las consultas anteriores, se ha asignado dos identificades de transacciones diferente
+			- inspeccionar columna oculta especial xmin en una tabla,
+				+ SELECT xmin, * FROM categories; -- obtener información sobre qué transacción creó las tuplas
+					- El resultao anterior, es que tuvo varias transacciones para llegar al estado actual
+		- PostgreSQL cada tabla creada contien columnas ocultas y son la ssiguientes:
+			- xmin, xmax, cmin y cmax
+		- Cada transacción está numerada y que dichos números se usan para etiquetar tuplas en cada tabla,
+	--- Comparación de transacciones implícitas y explícitas
+			- Las transacciones implícitas son aquellas que no pides, pero que el sistema aplica a tus tablas, datos.
+			-Para comprender mejo el concpto, insertamos lo siguiente:
+				+ INSERT INTO tags( tag ) VALUES( 'linux' );
+				+ INSERT INTO tags( tag ) VALUES( 'BSD' );
+				+ INSERT INTO tags( tag ) VALUES( 'Java' );
+				+ INSERT INTO tags( tag ) VALUES( 'Perl' );
+				+ INSERT INTO tags( tag ) VALUES( 'Raku' );
+				+ SELECT xmin, * FROM tags; --  conulstamos los datos
+					- xmin tiene un valor diferente (incrementado) para cada tupla insertada, lo que significa que se ha asignado un nuevo identificador de transacción (xid) a la tupla
+			- cada declaración individual se ha ejecutado en su propia transacción de declaración única.
+			- El hecho de que vea instancias de xid incrementadas en una sola unidad se debe a que en la máquina utilizada para los ejemplos no hay concurrencia;
+				- no se está realizando ninguna otra actividad en la base de datos 
+			- ¿Qué pasaría si hubiésemos insertado todas las etiquetas anteriores de una sola vez, estando seguros de que si solo una de ellas no pudiera almacenarse por cualquier motivo, desaparecerían todas?
+				 - Una transacción explícita es un grupo de declaraciones con un límite de transacción bien establecido: emite una declaración BEGIN para marcar el inicio de la transacción y COMMIT o ROLLBACK para finalizar la transacción
+				 - Si omitimos COMMIT,	transacción se marca como exitosa, por lo tanto, los datos modificados se almacenan de forma permanente
+				 - Si omite ROLLBACK, la transacción se considera fallida y todos los cambios desaparecen
+			- EJEMPLO: agregue otro grupo de etiquetas
+				+ BEGIN;
+					+ INSERT INTO tags( tag ) VALUES( 'PHP' );
+					+ INSERT INTO tags( tag ) VALUES( 'C#' );
+				+ COMMIT;
+				- Consultamos el di de transacciones de la ultima inserccion
+					+ SELECT xmin, * FROM tags;
+						- los datos se almacenan como esperábamos, sino que las dos últimas filas tienen el mismo identificador
+			- EJEMPLO: una	transacción termina con una declaración ROLLBACK, modificar el valor de la etiqueta de cada tupla a mayúsculas completas
+				+ UPDATE tags SET tag = upper( tag );
+				+ UPDATE tags SET tag = upper( tag );
+				+ SELECT tag FROM tags;
+				+ ROLLBACK;
+				+ SELECT tag FROM tags;323-342
+		-- Tiempo dentro de las transacciones
+	--- Más información sobre los identificadores de transacciones: el problema de ajuste
+		-- Identificadores de transacciones virtuales y reales
+	--- Control de concurrencia de múltiples versiones
+---- Niveles de aislamiento de transacciones
+	--- Read uncommitted
+	--- Read Committed
+	--- Repeatable Read
+	--- Serializable
+---- Explicando MVCC
+---- Puntos de guardado
+---- interbloqueos
+---- Cómo maneja PostgreSQL la persistencia y la consistencia: WAL
+	--- Registros de escritura anticipada (WAL)
+		-- WAL como método de rescate en caso de accidente
+		-- Checkpoints
+	--- Parámetros de configuración del punto de control
+		-- checkpoint_timeout y max_wal_size
+		-- Limitación del punto de control
+		-- Emisión manual de un punto de control
+---- VACUUM
+	--- Manual VACUUM
+	--- Automatic VACUUM
