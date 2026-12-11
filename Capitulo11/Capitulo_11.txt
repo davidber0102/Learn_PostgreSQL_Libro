@@ -73,13 +73,56 @@
 					+ SELECT xmin, * FROM tags;
 						- los datos se almacenan como esperábamos, sino que las dos últimas filas tienen el mismo identificador
 			- EJEMPLO: una	transacción termina con una declaración ROLLBACK, modificar el valor de la etiqueta de cada tupla a mayúsculas completas
-				+ UPDATE tags SET tag = upper( tag );
-				+ UPDATE tags SET tag = upper( tag );
+				+ BEGIN;
+				+ 	UPDATE tags SET tag = upper( tag ); -- cambiamos todas las descripciones a mayúsculas
+				+ 	SELECT tag FROM tags; -- Se realizo el proceso correctamente
+				+ ROLLBACK; -- descarta nuestros cambios y mantiene la pre-transacción
 				+ SELECT tag FROM tags;
-				+ ROLLBACK;
-				+ SELECT tag FROM tags;323-342
+			- una declaracion individual siempre se ejecuta como una transacción implícita
+			- Sin encambio si hay necesidad ee tener contro en el proceso y saber como pasa de acudir a:
+				- BEGIN: abrir declaraciones
+				- COMMIT: cerrar transacción y aplicar proceso o funcion
+				- ROLLBACK: cerrar transacción y no aplicar proceso o funcion
+			- no siempre se puede tener control sobre una transaccion explicita y terminarapor un motivo:
+				- PostgreSQL no puede hacer COMMIT por que dentro puede contener errores ircuperables
+					+ COMMIT
+					+ UPDATE tags SET tag = uppr( tag );
+					+ UPDATE tags SET tag = uppr( tag );
+				- paraeste ejemplo emitiria automaticamente un ROLLBACK a la transacción.
+				- PostgreSQL se negará a aceptar sus declaraciones:
+					+ BEGIN;
+					+ INSERT INTO tags( tag ) VALUES( 'C#' );
+					+ INSERT INTO tags( tag ) VALUES( PHP );
+					+ INSERT INTO tags( tag ) VALUES( 'Ocaml' );
+					+ COMMIT;
+				- Pero los casos anteriores no son lo unicos, puede encontrarse algun restriccion de datos que impide que la sentencia se copleye adecuadamente
+					-	ejemplo: magina que no permitimos ninguna tags con una descripción de menos de dos caracteres
+						+ ALTER TABLE tags ADD CONSTRAINT constraint_tag_length CHECK ( length( tag ) >= 2 );
+						+ BEGIN;
+						+ INSERT INTO tags( tag ) VALUES( 'C' ); -- viola la restricción de verificación "constraint_tag_length"
+						+ INSERT INTO tags( tag ) VALUES( 'C++' );
+						+ COMMIT;
+							- al momento de reoprta la violacion a al restriccion viola la restricción de verificación "constraint_tag_length"
+							- La única forma que tiene de aclarar la situación es finalizando la transacción explícita  ROLLBACK,
+				- cuando tenga dudas sobre sus datos, los cambios que ha realizado o un error irrecuperable, debe ejecutar ROLLBACK.
+				- cuando tenga dudas sobre sus datos, los cambios que ha realizado o un error irrecuperable, debe ejecutar ROLLBACK.
+				- ¿cuándo se supone que debes usar una transacción explícita?
+					- cuando perder una parte del trabajo podría comprometer los datos restantes, ese es un buen momento para usar una transacción
 		-- Tiempo dentro de las transacciones
-	--- Más información sobre los identificadores de transacciones: el problema de ajuste
+			- Las transacciones son discretas en el tiempo: el tiempo no cambia durante una transacción
+				+ BEGIN;
+				+ SELECT CURRENT_TIME;
+				+ SELECT pg_sleep_for( '5 seconds' );
+				+ SELECT CURRENT_TIME;
+				+ ROLLBACK;
+			- Si realmente necesita una fuente de tiempo continuo, puede usar clock_timestamp():
+				+ BEGIN;
+				+ SELECT CURRENT_TIME, clock_timestamp()::time;
+				+ SELECT pg_sleep_for( '5 seconds' );
+				+ SELECT CURRENT_TIME, clock_timestamp()::time;
+				+ ROLLBACK;
+			- ¿Cómo podemos identificar una transacción de otra?
+	--- Más información sobre los identificadores de transacciones: the XID problema de ajuste envolvente
 		-- Identificadores de transacciones virtuales y reales
 	--- Control de concurrencia de múltiples versiones
 ---- Niveles de aislamiento de transacciones
